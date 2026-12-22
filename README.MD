@@ -20,10 +20,10 @@ O projeto implementa a **Arquitetura Medallion (Bronze, Silver, Gold)**, automat
 O fluxo de dados foi desenhado para ser escalável, de baixo custo e sem necessidade de gerenciamento de servidores:
 
 1. **Camada Bronze (S3):** Armazena os dados brutos de produção agrícola em formato CSV, exatamente como extraídos da fonte original.
-2. **Processamento (AWS Lambda + Python/Pandas):** Um script Python roda no Lambda, ativado por eventos. Ele utiliza *Custom Layers* (ARN) do Pandas para contornar as limitações nativas da nuvem. O script realiza:
-   * **Melt (Wide para Long):** Reestruturação das colunas de anos para linhas.
-   * **Limpeza e Tradução:** Padronização de nomes de colunas e remoção de nulos.
-   * **Tipagem de Dados:** Conversão de valores para `Float` (Double) e `Int64` (Bigint).
+2. **Processamento (AWS Lambda + Python/Pandas):** Um script Python roda no Lambda, executado sob demanda (o disparo automático por evento está nos Próximos Passos). Ele utiliza *Custom Layers* (ARN) do Pandas para contornar as limitações nativas da nuvem. O script realiza:
+   * **Melt (Wide para Long):** Reestruturação das colunas de municípios para linhas, mantendo cultura e ano como identificadores.
+   * **Limpeza e Tradução:** Filtro de 2010 em diante, só soja e milho e só municípios de Goiás; remoção de nulos e de valores menores ou iguais a zero; tradução das culturas e padronização de nomes de colunas.
+   * **Tipagem de Dados:** Conversão da coluna de valores para numérico (`pd.to_numeric`).
 3. **Camada Prata (S3 em Parquet):** O Lambda salva os dados limpos de volta no S3, agora compactados no formato Parquet (otimizado para Big Data).
 4. **Camada Ouro (Amazon Athena):** Criação de tabelas virtuais (`External Tables`) apontando para a camada Prata. Utilização de comandos SQL (CTAS) para agregar os dados (ex: Soma de Toneladas por Estado) e gerar a visão de negócios.
 5. **Data Visualization (Looker Studio):** Conexão com a tabela agregada da camada Ouro para geração de gráficos de Business Intelligence.
@@ -33,7 +33,7 @@ O fluxo de dados foi desenhado para ser escalável, de baixo custo e sem necessi
 ##  Tecnologias e Ferramentas
 
 * **Linguagem:** Python 3.12
-* **Bibliotecas:** Pandas, Boto3, io, pyarrow (para Parquet).
+* **Bibliotecas:** Pandas, Boto3, pyarrow (para Parquet).
 * **Cloud Provider (AWS):** * `Amazon S3` (Data Lake Storage)
   * `AWS Lambda` (Computação Serverless)
   * `AWS IAM` (Gestão de Permissões e Roles)
@@ -48,10 +48,10 @@ O código presente neste repositório é o núcleo da transformação (ETL). Ele
 
 **Fluxo interno do script:**
 1. Conecta-se ao bucket **Bronze** via `boto3`.
-2. Carrega o arquivo `producao_agricola.csv` para a memória (utilizando controle de Timeout e Memória configurados para 512MB e 1min).
-3. Aplica as regras de negócio via Pandas (`pd.melt`, `astype`, `rename`).
-4. Converte o DataFrame limpo diretamente para o formato `.parquet` utilizando buffer de memória (`io.BytesIO`).
-5. Realiza o upload (PutObject) no bucket **Silver**.
+2. Carrega o arquivo `dados_brutos/production_value.csv` para a memória (utilizando controle de Timeout e Memória configurados para 512MB e 1min).
+3. Aplica as regras de negócio via Pandas (`pd.melt`, `pd.to_numeric`, `rename`).
+4. Salva o DataFrame limpo em `.parquet` na pasta temporária do Lambda (`/tmp`).
+5. Envia o arquivo para o bucket **Silver** (`dados_limpos/producao_goias.parquet`) com `upload_file` e apaga o arquivo temporário.
 
 ---
 
